@@ -16,11 +16,12 @@ export type Transaction = z.infer<typeof TransactionSchema>;
 export type Transactions = z.infer<typeof TransactionsSchema>;
 
 export type ReceiptImageMimeType = 'image/jpeg' | 'image/png';
+export type ReceiptFileMimeType = ReceiptImageMimeType | 'application/pdf';
 
 export interface ReceiptImage {
   id: string;
   name: string;
-  mimeType: ReceiptImageMimeType;
+  mimeType: ReceiptFileMimeType;
 }
 
 export interface Category {
@@ -45,7 +46,9 @@ export interface ProcessedReceipt {
 export interface BatchError {
   fileId?: string;
   fileName?: string;
-  stage: 'list' | 'download' | 'analyze' | 'append' | 'move';
+  /** 1-based page number for multi-page PDFs */
+  page?: number;
+  stage: 'list' | 'download' | 'extract' | 'analyze' | 'append' | 'move';
   message: string;
 }
 

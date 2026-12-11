@@ -4,6 +4,7 @@ import type {
   KakeiboBatchConfig,
   KakeiboBatchResult,
   ProcessedReceipt,
+  Transaction,
 } from '../types';
 import { prepareKakeiboContext } from './context';
 import {
@@ -11,6 +12,7 @@ import {
   getReceiptImages,
   moveFileToProcessed,
 } from './drive';
+import { toReceiptPageImages } from './pdf';
 import {
   analyzeReceipt,
   groupTransactionsByFiscalYear,
@@ -44,10 +46,10 @@ export async function runKakeiboBatch(
   const processedReceipts: ProcessedReceipt[] = [];
 
   for (const receiptImage of receiptImages) {
-    let imageBuffer: Buffer;
+    let fileBuffer: Buffer;
 
     try {
-      imageBuffer = await downloadImageBuffer(receiptImage.id);
+      fileBuffer = await downloadImageBuffer(receiptImage.id);
     } catch (error) {
       errors.push({
         fileId: receiptImage.id,
@@ -58,40 +60,74 @@ export async function runKakeiboBatch(
       continue;
     }
 
+    let pageImages: Buffer[];
     try {
-      log('INFO', `Analyzing ${receiptImage.name}...`);
-      const transactions = await analyzeReceipt(imageBuffer, {
-        apiKey: config.azureOpenAiApiKey,
-        endpoint: config.azureOpenAiEndpoint,
-        model: config.volcanoAzureModel,
-        categories: context.categories,
-        fewShotText: context.fewShotText,
-      });
-
-      log('INFO', `Analyzed ${receiptImage.name}`, {
-        itemCount: transactions.length,
-      });
-
-      processedReceipts.push({
+      pageImages = await toReceiptPageImages(fileBuffer);
+    } catch (error) {
+      log('ERROR', 'Extract failed', {
         fileId: receiptImage.id,
         fileName: receiptImage.name,
-        transactions,
+        error: errorToMessage(error),
       });
-    } catch (error) {
-      log(
-        error instanceof UnreadableReceiptError ? 'WARN' : 'ERROR',
-        'Analyze failed',
-        {
-          fileId: receiptImage.id,
-          fileName: receiptImage.name,
-          error: errorToMessage(error),
-        },
-      );
       errors.push({
         fileId: receiptImage.id,
         fileName: receiptImage.name,
-        stage: 'analyze',
+        stage: 'extract',
         message: errorToMessage(error),
+      });
+      continue;
+    }
+
+    const pageCount = pageImages.length;
+    const fileTransactions: Transaction[] = [];
+
+    for (const [index, pageImage] of pageImages.entries()) {
+      const page = pageCount > 1 ? index + 1 : undefined;
+      const label = page
+        ? `${receiptImage.name} p${page}/${pageCount}`
+        : receiptImage.name;
+
+      try {
+        log('INFO', `Analyzing ${label}...`);
+        const transactions = await analyzeReceipt(pageImage, {
+          apiKey: config.azureOpenAiApiKey,
+          endpoint: config.azureOpenAiEndpoint,
+          model: config.volcanoAzureModel,
+          categories: context.categories,
+          fewShotText: context.fewShotText,
+        });
+
+        log('INFO', `Analyzed ${label}`, { itemCount: transactions.length });
+        fileTransactions.push(...transactions);
+      } catch (error) {
+        log(
+          error instanceof UnreadableReceiptError ? 'WARN' : 'ERROR',
+          'Analyze failed',
+          {
+            fileId: receiptImage.id,
+            fileName: receiptImage.name,
+            page,
+            error: errorToMessage(error),
+          },
+        );
+        errors.push({
+          fileId: receiptImage.id,
+          fileName: receiptImage.name,
+          page,
+          stage: 'analyze',
+          message: errorToMessage(error),
+        });
+      }
+    }
+
+    // A file is moved once at least one page was analyzed, so that re-running the
+    // job never appends the same receipts twice. Failed pages stay in `errors`
+    // with their page number for manual follow-up.
+    if (fileTransactions.length > 0) {
+      processedReceipts.push({
+        fileId: receiptImage.id,
+        fileName: receiptImage.name,
+        transactions: fileTransactions,
       });
     }
   }

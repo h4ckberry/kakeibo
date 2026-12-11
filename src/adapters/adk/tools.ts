@@ -1,6 +1,7 @@
 import { FunctionTool } from '@google/adk';
 import { z } from 'zod';
 import { ENV } from '../../env';
+import { errorToMessage } from '../../logger';
 import { loadUserConfigs } from '../../services/config';
 import { prepareKakeiboContext } from '../../services/context';
 import {
@@ -8,6 +9,7 @@ import {
   getReceiptImages,
   moveFileToProcessed,
 } from '../../services/drive';
+import { toReceiptPageImages } from '../../services/pdf';
 import {
   analyzeReceipt,
   groupTransactionsByFiscalYear,
@@ -36,7 +38,7 @@ async function loadAdkUserConfig(): Promise<UserConfig> {
 export const listReceiptsTool = new FunctionTool({
   name: 'list_receipts',
   description:
-    'List receipt image files in the configured Google Drive inbox folder.',
+    'List receipt files (JPEG, PNG, or multi-page PDF) in the configured Google Drive inbox folder.',
   parameters: emptyInputSchema,
   execute: async () => {
     const config = await loadAdkUserConfig();
@@ -67,7 +69,7 @@ export const prepareContextTool = new FunctionTool({
 export const analyzeReceiptTool = new FunctionTool({
   name: 'analyze_receipt',
   description:
-    'Download and analyze one receipt image, returning extracted transactions.',
+    'Download and analyze one receipt file, returning extracted transactions. A PDF is split into pages and each page is analyzed as a separate receipt; failedPages lists pages that could not be read.',
   parameters: z.object({
     fileId: z.string().min(1),
     fileName: z.string().min(1),
@@ -83,20 +85,35 @@ export const analyzeReceiptTool = new FunctionTool({
     fewShotText: z.string().default(''),
   }),
   execute: async ({ fileId, fileName, categories, fewShotText }) => {
-    const imageBuffer = await downloadImageBuffer(fileId);
-    const transactions = await analyzeReceipt(imageBuffer, {
-      apiKey: ENV.AZURE_OPENAI_API_KEY,
-      endpoint: ENV.AZURE_OPENAI_ENDPOINT,
-      model: ENV.VOLCANO_AZURE_MODEL,
-      categories,
-      fewShotText,
-    });
+    const fileBuffer = await downloadImageBuffer(fileId);
+    const pageImages = await toReceiptPageImages(fileBuffer);
+    const transactions: Transaction[] = [];
+    const failedPages: { page: number; error: string }[] = [];
 
-    return {
-      fileId,
-      fileName,
-      transactions,
-    } satisfies ProcessedReceipt;
+    for (const [index, pageImage] of pageImages.entries()) {
+      try {
+        transactions.push(
+          ...(await analyzeReceipt(pageImage, {
+            apiKey: ENV.AZURE_OPENAI_API_KEY,
+            endpoint: ENV.AZURE_OPENAI_ENDPOINT,
+            model: ENV.VOLCANO_AZURE_MODEL,
+            categories,
+            fewShotText,
+          })),
+        );
+      } catch (error) {
+        failedPages.push({ page: index + 1, error: errorToMessage(error) });
+      }
+    }
+
+    if (transactions.length === 0) {
+      throw new Error(
+        `No readable receipts in ${fileName}: ${failedPages.map((failed) => `p${failed.page} ${failed.error}`).join('; ')}`,
+      );
+    }
+
+    const processed: ProcessedReceipt = { fileId, fileName, transactions };
+    return { ...processed, pageCount: pageImages.length, failedPages };
   },
 });
 

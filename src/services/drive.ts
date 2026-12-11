@@ -1,9 +1,13 @@
 import type { drive_v3 } from 'googleapis';
 import { google } from 'googleapis';
-import type { ReceiptImage, ReceiptImageMimeType } from '../types';
+import type { ReceiptFileMimeType, ReceiptImage } from '../types';
 
 const DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive'];
-const IMAGE_MIME_TYPES = ['image/jpeg', 'image/png'] as const;
+const RECEIPT_MIME_TYPES = [
+  'image/jpeg',
+  'image/png',
+  'application/pdf',
+] as const satisfies readonly ReceiptFileMimeType[];
 const RECEIPT_IMAGE_FIELDS = 'nextPageToken, files(id, name, mimeType)';
 
 export interface DriveOptions {
@@ -24,7 +28,7 @@ export function getDriveClient(): drive_v3.Drive {
 }
 
 function buildReceiptImagesQuery(folderId: string): string {
-  const mimeTypeQuery = IMAGE_MIME_TYPES.map(
+  const mimeTypeQuery = RECEIPT_MIME_TYPES.map(
     (mimeType) => `mimeType = '${mimeType}'`,
   ).join(' or ');
 
@@ -33,8 +37,8 @@ function buildReceiptImagesQuery(folderId: string): string {
 
 function isReceiptImageMimeType(
   mimeType: string | null | undefined,
-): mimeType is ReceiptImageMimeType {
-  return IMAGE_MIME_TYPES.some(
+): mimeType is ReceiptFileMimeType {
+  return RECEIPT_MIME_TYPES.some(
     (receiptMimeType) => receiptMimeType === mimeType,
   );
 }
