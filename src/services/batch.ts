@@ -145,6 +145,7 @@ async function processReceiptFile(
         page,
         stage: 'analyze',
         message: errorToMessage(error),
+        ...(unreadable ? { unreadable: true } : {}),
       });
       if (!unreadable) {
         outcome.settled = false;
@@ -320,11 +321,22 @@ function emptyResult(exitCode: 0 | 1): KakeiboBatchResult {
   };
 }
 
+/**
+ * Pages held for review and pages without a readable receipt are reported but
+ * do not fail the job; only system problems (download, API, Sheets, Drive) do,
+ * so a failed execution always means something needs fixing.
+ */
+export function exitCodeFor(errors: BatchError[]): 0 | 1 {
+  return errors.some((error) => error.stage !== 'review' && !error.unreadable)
+    ? 1
+    : 0;
+}
+
 function buildResult(
   result: Omit<KakeiboBatchResult, 'exitCode'>,
 ): KakeiboBatchResult {
   return {
     ...result,
-    exitCode: result.errors.length > 0 ? 1 : 0,
+    exitCode: exitCodeFor(result.errors),
   };
 }

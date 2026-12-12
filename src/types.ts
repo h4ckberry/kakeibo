@@ -95,6 +95,8 @@ export interface BatchError {
   fileName?: string;
   /** 1-based page number for multi-page PDFs */
   page?: number;
+  /** The page had no readable receipt (e.g. a card slip); not a system failure */
+  unreadable?: boolean;
   stage:
     | 'list'
     | 'download'

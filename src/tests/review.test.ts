@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { exitCodeFor } from '../services/batch';
 import {
   inferAddOnTax,
   isUnreadableTransaction,
@@ -232,5 +233,23 @@ describe('toAddOnTaxRows', () => {
       { ...largest, purchasedItem: '消費税（外税10%）', amount: 57 },
       { ...largest, purchasedItem: '消費税（外税8%）', amount: 133 },
     ]);
+  });
+});
+
+describe('exitCodeFor', () => {
+  test('does not fail the job for review holds or non-receipt pages', () => {
+    expect(exitCodeFor([])).toBe(0);
+    expect(
+      exitCodeFor([
+        { stage: 'review', message: '合計が一致しない', page: 2 },
+        { stage: 'analyze', message: 'no items', page: 5, unreadable: true },
+      ]),
+    ).toBe(0);
+  });
+
+  test('fails the job for system problems', () => {
+    expect(exitCodeFor([{ stage: 'analyze', message: 'API error' }])).toBe(1);
+    expect(exitCodeFor([{ stage: 'move', message: 'denied' }])).toBe(1);
+    expect(exitCodeFor([{ stage: 'download', message: 'timeout' }])).toBe(1);
   });
 });
