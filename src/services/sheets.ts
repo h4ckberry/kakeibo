@@ -4,6 +4,7 @@ import { log } from '../logger';
 import {
   type Category,
   type RecentItem,
+  type ReviewEntry,
   type Transactions,
   TransactionsSchema,
 } from '../types';
@@ -16,6 +17,18 @@ const SHEET_HEADER = [
   '費目',
   '購入品目',
   '金額',
+];
+export const REVIEW_SHEET_NAME = '要確認';
+const REVIEW_SHEET_HEADER = [
+  '処理日時',
+  'ファイル名',
+  'ページ',
+  '理由',
+  '店舗名（読取）',
+  '日付（読取）',
+  '合計（読取）',
+  '品目の合計',
+  'ファイルID',
 ];
 const SHEETS_SCOPES = ['https://www.googleapis.com/auth/spreadsheets'];
 const DEFAULT_CATEGORY_RANGE = '分類カテゴリ!A:C';
@@ -37,6 +50,13 @@ export interface FetchRecentItemsOptions extends SheetsOptions {
 }
 
 export interface GetOrCreateSheetOptions extends SheetsOptions {
+  spreadsheetId: string;
+  sheetName: string;
+  /** Header row written when the sheet is created. Defaults to the ledger header. */
+  header?: string[];
+}
+
+export interface AppendRowsOptions extends SheetsOptions {
   spreadsheetId: string;
   sheetName: string;
 }
@@ -89,10 +109,10 @@ export async function getOrCreateSheet(
 
   await sheets.spreadsheets.values.update({
     spreadsheetId,
-    range: `${sheetName}!A1:G1`,
+    range: `${sheetName}!A1`,
     valueInputOption: 'USER_ENTERED',
     requestBody: {
-      values: [SHEET_HEADER],
+      values: [options.header ?? SHEET_HEADER],
     },
   });
 
@@ -246,4 +266,49 @@ export function toSheetValues(transactions: Transactions): unknown[][] {
     transaction.purchasedItem,
     transaction.amount,
   ]);
+}
+
+export function toReviewRows(
+  entries: ReviewEntry[],
+  processedAt: string,
+): unknown[][] {
+  return entries.map((entry) => [
+    processedAt,
+    entry.fileName,
+    entry.page ?? '',
+    entry.issues.map((issue) => issue.detail).join(' / '),
+    entry.storeName,
+    entry.date,
+    entry.receiptTotal < 0 ? '' : entry.receiptTotal,
+    entry.itemsTotal,
+    entry.fileId,
+  ]);
+}
+
+/** Record receipt pages that were held back so they can be fixed by hand. */
+export async function appendReviewEntries(
+  entries: ReviewEntry[],
+  processedAt: string,
+  options: AppendRowsOptions,
+): Promise<void> {
+  if (entries.length === 0) {
+    return;
+  }
+
+  const sheets = options.sheets ?? getSheetsClient();
+  await getOrCreateSheet({
+    spreadsheetId: options.spreadsheetId,
+    sheetName: options.sheetName,
+    header: REVIEW_SHEET_HEADER,
+    sheets,
+  });
+
+  await sheets.spreadsheets.values.append({
+    spreadsheetId: options.spreadsheetId,
+    range: `${options.sheetName}!A:I`,
+    // RAW keeps values such as file names from being parsed as formulas.
+    valueInputOption: 'RAW',
+    insertDataOption: 'INSERT_ROWS',
+    requestBody: { values: toReviewRows(entries, processedAt) },
+  });
 }

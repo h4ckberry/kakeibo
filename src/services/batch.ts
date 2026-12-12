@@ -4,21 +4,156 @@ import type {
   KakeiboBatchConfig,
   KakeiboBatchResult,
   ProcessedReceipt,
+  ReceiptImage,
+  ReviewEntry,
   Transaction,
 } from '../types';
+import { analyzeAndReview } from './analyze-page';
+import type { KakeiboContext } from './context';
 import { prepareKakeiboContext } from './context';
 import {
   downloadImageBuffer,
   getReceiptImages,
   moveFileToProcessed,
 } from './drive';
-import { toReceiptPageImages } from './pdf';
+import { toReceiptPageImages, UnsupportedPdfError } from './pdf';
 import {
-  analyzeReceipt,
   groupTransactionsByFiscalYear,
   UnreadableReceiptError,
 } from './receipt';
-import { appendTransactions, getOrCreateSheet } from './sheets';
+import { sumAmounts, todayInTokyo } from './review';
+import {
+  appendReviewEntries,
+  appendTransactions,
+  getOrCreateSheet,
+  REVIEW_SHEET_NAME,
+} from './sheets';
+
+/** Outcome of reading one receipt file (an image or a multi-page PDF). */
+interface FileOutcome {
+  transactions: Transaction[];
+  reviewEntries: ReviewEntry[];
+  errors: BatchError[];
+  /**
+   * True when every page reached a final result (written, held for review, or
+   * unreadable). Files with a transient failure such as an API error stay in
+   * the inbox so the next run can retry them.
+   */
+  settled: boolean;
+}
+
+async function processReceiptFile(
+  receiptImage: ReceiptImage,
+  config: KakeiboBatchConfig,
+  context: KakeiboContext,
+  today: string,
+): Promise<FileOutcome> {
+  const fileRef = { fileId: receiptImage.id, fileName: receiptImage.name };
+
+  let pageImages: Buffer[];
+  try {
+    pageImages = await toReceiptPageImages(
+      await downloadImageBuffer(receiptImage.id),
+    );
+  } catch (error) {
+    const stage = error instanceof UnsupportedPdfError ? 'extract' : 'download';
+    log('ERROR', `${stage === 'extract' ? 'Extract' : 'Download'} failed`, {
+      ...fileRef,
+      error: errorToMessage(error),
+    });
+    return {
+      transactions: [],
+      reviewEntries: [],
+      errors: [{ ...fileRef, stage, message: errorToMessage(error) }],
+      // A PDF that cannot be split will never succeed; a download may.
+      settled: stage === 'extract',
+    };
+  }
+
+  const pageCount = pageImages.length;
+  const outcome: FileOutcome = {
+    transactions: [],
+    reviewEntries: [],
+    errors: [],
+    settled: true,
+  };
+
+  for (const [index, pageImage] of pageImages.entries()) {
+    const page = pageCount > 1 ? index + 1 : undefined;
+    const label = page
+      ? `${receiptImage.name} p${page}/${pageCount}`
+      : receiptImage.name;
+
+    try {
+      log('INFO', `Analyzing ${label}...`);
+      const { analysis, issues, attempts } = await analyzeAndReview(
+        pageImage,
+        {
+          apiKey: config.azureOpenAiApiKey,
+          endpoint: config.azureOpenAiEndpoint,
+          model: config.volcanoAzureModel,
+          categories: context.categories,
+          fewShotText: context.fewShotText,
+          today,
+        },
+        label,
+      );
+
+      if (issues.length > 0) {
+        const first = analysis.transactions[0];
+        const entry: ReviewEntry = {
+          ...fileRef,
+          page,
+          issues,
+          storeName: first?.storeName ?? '',
+          date: first?.date ?? '',
+          receiptTotal: analysis.receiptTotal,
+          itemsTotal: sumAmounts(analysis),
+        };
+        log('WARN', `Held for review: ${label}`, {
+          ...fileRef,
+          page,
+          reasons: issues.map((issue) => issue.reason),
+          attempts,
+          detail: issues.map((issue) => issue.detail).join(' / '),
+        });
+        outcome.reviewEntries.push(entry);
+        outcome.errors.push({
+          ...fileRef,
+          page,
+          stage: 'review',
+          message: issues.map((issue) => issue.detail).join(' / '),
+        });
+        continue;
+      }
+
+      log('INFO', `Analyzed ${label}`, {
+        itemCount: analysis.transactions.length,
+        receiptTotal: analysis.receiptTotal,
+        attempts,
+      });
+      outcome.transactions.push(...analysis.transactions);
+    } catch (error) {
+      const unreadable = error instanceof UnreadableReceiptError;
+      log(unreadable ? 'WARN' : 'ERROR', 'Analyze failed', {
+        ...fileRef,
+        page,
+        error: errorToMessage(error),
+      });
+      outcome.errors.push({
+        ...fileRef,
+        page,
+        stage: 'analyze',
+        message: errorToMessage(error),
+      });
+      if (!unreadable) {
+        outcome.settled = false;
+      }
+    }
+  }
+
+  return outcome;
+}
 
 export async function runKakeiboBatch(
   config: KakeiboBatchConfig,
@@ -43,108 +178,34 @@ export async function runKakeiboBatch(
     fewShotLength: context.fewShotText.length,
   });
 
+  const today = todayInTokyo();
   const processedReceipts: ProcessedReceipt[] = [];
+  const reviewEntries: ReviewEntry[] = [];
+  const filesToMove: ReceiptImage[] = [];
 
   for (const receiptImage of receiptImages) {
-    let fileBuffer: Buffer;
+    const outcome = await processReceiptFile(
+      receiptImage,
+      config,
+      context,
+      today,
+    );
+    errors.push(...outcome.errors);
+    reviewEntries.push(...outcome.reviewEntries);
 
-    try {
-      fileBuffer = await downloadImageBuffer(receiptImage.id);
-    } catch (error) {
-      errors.push({
-        fileId: receiptImage.id,
-        fileName: receiptImage.name,
-        stage: 'download',
-        message: errorToMessage(error),
-      });
-      continue;
-    }
-
-    let pageImages: Buffer[];
-    try {
-      pageImages = await toReceiptPageImages(fileBuffer);
-    } catch (error) {
-      log('ERROR', 'Extract failed', {
-        fileId: receiptImage.id,
-        fileName: receiptImage.name,
-        error: errorToMessage(error),
-      });
-      errors.push({
-        fileId: receiptImage.id,
-        fileName: receiptImage.name,
-        stage: 'extract',
-        message: errorToMessage(error),
-      });
-      continue;
-    }
-
-    const pageCount = pageImages.length;
-    const fileTransactions: Transaction[] = [];
-
-    for (const [index, pageImage] of pageImages.entries()) {
-      const page = pageCount > 1 ? index + 1 : undefined;
-      const label = page
-        ? `${receiptImage.name} p${page}/${pageCount}`
-        : receiptImage.name;
-
-      try {
-        log('INFO', `Analyzing ${label}...`);
-        const transactions = await analyzeReceipt(pageImage, {
-          apiKey: config.azureOpenAiApiKey,
-          endpoint: config.azureOpenAiEndpoint,
-          model: config.volcanoAzureModel,
-          categories: context.categories,
-          fewShotText: context.fewShotText,
-        });
-
-        log('INFO', `Analyzed ${label}`, { itemCount: transactions.length });
-        fileTransactions.push(...transactions);
-      } catch (error) {
-        log(
-          error instanceof UnreadableReceiptError ? 'WARN' : 'ERROR',
-          'Analyze failed',
-          {
-            fileId: receiptImage.id,
-            fileName: receiptImage.name,
-            page,
-            error: errorToMessage(error),
-          },
-        );
-        errors.push({
-          fileId: receiptImage.id,
-          fileName: receiptImage.name,
-          page,
-          stage: 'analyze',
-          message: errorToMessage(error),
-        });
-      }
-    }
-
-    // A file is moved once at least one page was analyzed, so that re-running the
-    // job never appends the same receipts twice. Failed pages stay in `errors`
-    // with their page number for manual follow-up.
-    if (fileTransactions.length > 0) {
+    if (outcome.transactions.length > 0) {
       processedReceipts.push({
         fileId: receiptImage.id,
         fileName: receiptImage.name,
-        transactions: fileTransactions,
+        transactions: outcome.transactions,
       });
     }
-  }
 
-  if (processedReceipts.length === 0) {
-    log('WARN', 'No receipts could be analyzed', {
-      found: receiptImages.length,
-      errorCount: errors.length,
-    });
-    return buildResult(
-      receiptImages.length,
-      processedReceipts,
-      0,
-      {},
-      0,
-      errors,
-    );
+    // Move a file once anything from it was written, so a re-run never appends
+    // the same receipts twice, or once every page has reached a final result.
+    if (outcome.transactions.length > 0 || outcome.settled) {
+      filesToMove.push(receiptImage);
+    }
   }
 
   const transactionsByFiscalYear =
@@ -179,38 +240,62 @@ export async function runKakeiboBatch(
     }
   }
 
-  let moved = 0;
-  for (const processedReceipt of processedReceipts) {
+  if (reviewEntries.length > 0) {
     try {
-      await moveFileToProcessed(processedReceipt.fileId, {
+      await appendReviewEntries(reviewEntries, new Date().toISOString(), {
+        spreadsheetId: config.spreadsheetId,
+        sheetName: REVIEW_SHEET_NAME,
+      });
+      log('INFO', `Recorded ${reviewEntries.length} page(s) for review`, {
+        count: reviewEntries.length,
+      });
+    } catch (error) {
+      // The review list also lives in the logs, so keep going and still move
+      // the files: re-processing them would duplicate rows already written.
+      log('ERROR', 'Failed to record review entries', {
+        error: errorToMessage(error),
+      });
+      errors.push({
+        stage: 'append',
+        message: `${REVIEW_SHEET_NAME}: ${errorToMessage(error)}`,
+      });
+    }
+  }
+
+  let moved = 0;
+  for (const file of filesToMove) {
+    try {
+      await moveFileToProcessed(file.id, {
         inboxFolderId: config.driveInboxFolderId,
         processedFolderId: config.driveProcessedFolderId,
       });
       moved += 1;
     } catch (error) {
       errors.push({
-        fileId: processedReceipt.fileId,
-        fileName: processedReceipt.fileName,
+        fileId: file.id,
+        fileName: file.name,
         stage: 'move',
         message: errorToMessage(error),
       });
     }
   }
 
-  const result = buildResult(
-    receiptImages.length,
-    processedReceipts,
-    totalAppended,
+  const result = buildResult({
+    found: receiptImages.length,
+    analyzed: processedReceipts.length,
+    appended: totalAppended,
     appendedByFy,
+    reviewed: reviewEntries.length,
     moved,
     errors,
-  );
+  });
 
   log('INFO', 'Batch job completed', {
     found: result.found,
     analyzed: result.analyzed,
     appended: result.appended,
     appendedByFy: result.appendedByFy,
+    reviewed: result.reviewed,
     moved: result.moved,
     errorCount: result.errors.length,
   });
@@ -228,6 +313,7 @@ function emptyResult(exitCode: 0 | 1): KakeiboBatchResult {
     analyzed: 0,
     appended: 0,
     appendedByFy: {},
+    reviewed: 0,
     moved: 0,
     errors: [],
     exitCode,
@@ -235,20 +321,10 @@ function emptyResult(exitCode: 0 | 1): KakeiboBatchResult {
 }
 
 function buildResult(
-  found: number,
-  processedReceipts: ProcessedReceipt[],
-  appended: number,
-  appendedByFy: Record<string, number>,
-  moved: number,
-  errors: BatchError[],
+  result: Omit<KakeiboBatchResult, 'exitCode'>,
 ): KakeiboBatchResult {
   return {
-    found,
-    analyzed: processedReceipts.length,
-    appended,
-    appendedByFy,
-    moved,
-    errors,
-    exitCode: errors.length > 0 ? 1 : 0,
+    ...result,
+    exitCode: result.errors.length > 0 ? 1 : 0,
   };
 }

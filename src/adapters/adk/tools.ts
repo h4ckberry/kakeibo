@@ -2,6 +2,7 @@ import { FunctionTool } from '@google/adk';
 import { z } from 'zod';
 import { ENV } from '../../env';
 import { errorToMessage } from '../../logger';
+import { analyzeAndReview } from '../../services/analyze-page';
 import { loadUserConfigs } from '../../services/config';
 import { prepareKakeiboContext } from '../../services/context';
 import {
@@ -10,10 +11,8 @@ import {
   moveFileToProcessed,
 } from '../../services/drive';
 import { toReceiptPageImages } from '../../services/pdf';
-import {
-  analyzeReceipt,
-  groupTransactionsByFiscalYear,
-} from '../../services/receipt';
+import { groupTransactionsByFiscalYear } from '../../services/receipt';
+import { todayInTokyo } from '../../services/review';
 import { appendTransactions, getOrCreateSheet } from '../../services/sheets';
 import type { ProcessedReceipt, Transaction, UserConfig } from '../../types';
 
@@ -69,7 +68,7 @@ export const prepareContextTool = new FunctionTool({
 export const analyzeReceiptTool = new FunctionTool({
   name: 'analyze_receipt',
   description:
-    'Download and analyze one receipt file, returning extracted transactions. A PDF is split into pages and each page is analyzed as a separate receipt; failedPages lists pages that could not be read.',
+    'Download and analyze one receipt file, returning extracted transactions. A PDF is split into pages and each page is analyzed as a separate receipt. Pages that fail the total, date or legibility checks are listed in reviewPages and are not included in transactions; failedPages lists pages that could not be read.',
   parameters: z.object({
     fileId: z.string().min(1),
     fileName: z.string().min(1),
@@ -87,33 +86,45 @@ export const analyzeReceiptTool = new FunctionTool({
   execute: async ({ fileId, fileName, categories, fewShotText }) => {
     const fileBuffer = await downloadImageBuffer(fileId);
     const pageImages = await toReceiptPageImages(fileBuffer);
+    const today = todayInTokyo();
     const transactions: Transaction[] = [];
     const failedPages: { page: number; error: string }[] = [];
+    const reviewPages: { page: number; reasons: string[] }[] = [];
 
     for (const [index, pageImage] of pageImages.entries()) {
       try {
-        transactions.push(
-          ...(await analyzeReceipt(pageImage, {
+        const { analysis, issues } = await analyzeAndReview(
+          pageImage,
+          {
             apiKey: ENV.AZURE_OPENAI_API_KEY,
             endpoint: ENV.AZURE_OPENAI_ENDPOINT,
             model: ENV.VOLCANO_AZURE_MODEL,
             categories,
             fewShotText,
-          })),
+            today,
+          },
+          `${fileName} p${index + 1}`,
         );
+        if (issues.length > 0) {
+          reviewPages.push({
+            page: index + 1,
+            reasons: issues.map((issue) => issue.detail),
+          });
+          continue;
+        }
+        transactions.push(...analysis.transactions);
       } catch (error) {
         failedPages.push({ page: index + 1, error: errorToMessage(error) });
       }
     }
 
-    if (transactions.length === 0) {
-      throw new Error(
-        `No readable receipts in ${fileName}: ${failedPages.map((failed) => `p${failed.page} ${failed.error}`).join('; ')}`,
-      );
-    }
-
     const processed: ProcessedReceipt = { fileId, fileName, transactions };
-    return { ...processed, pageCount: pageImages.length, failedPages };
+    return {
+      ...processed,
+      pageCount: pageImages.length,
+      failedPages,
+      reviewPages,
+    };
   },
 });
 

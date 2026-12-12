@@ -12,6 +12,19 @@ export const TransactionSchema = z.object({
 
 export const TransactionsSchema = z.array(TransactionSchema).min(1);
 
+/** Raw model output for one receipt image. */
+export const ReceiptAnalysisSchema = z.object({
+  items: z.array(TransactionSchema),
+  /** Amount on the receipt's 合計 line (after discounts and add-on tax); -1 if unreadable */
+  receiptTotal: z.number(),
+  /** Tax printed separately and added on top of tax-exclusive prices (外税), one per rate */
+  addOnTaxes: z.array(z.object({ rate: z.string(), amount: z.number() })),
+  /** false when the store name, date or amounts cannot be read with confidence */
+  legible: z.boolean(),
+  /** Why the image is hard to read; empty when legible */
+  legibilityNote: z.string(),
+});
+
 export type Transaction = z.infer<typeof TransactionSchema>;
 export type Transactions = z.infer<typeof TransactionsSchema>;
 
@@ -43,12 +56,53 @@ export interface ProcessedReceipt {
   transactions: Transaction[];
 }
 
+export interface ReceiptAnalysis {
+  transactions: Transaction[];
+  receiptTotal: number;
+  legible: boolean;
+  legibilityNote: string;
+}
+
+export type ReviewReason =
+  | 'illegible'
+  | 'total_unreadable'
+  | 'total_mismatch'
+  | 'date_invalid'
+  | 'date_future'
+  | 'date_too_old'
+  | 'date_inconsistent';
+
+export interface ReviewIssue {
+  reason: ReviewReason;
+  detail: string;
+}
+
+/** A receipt page that was not written to the ledger and needs a human check. */
+export interface ReviewEntry {
+  fileId: string;
+  fileName: string;
+  /** 1-based page number for multi-page PDFs */
+  page?: number;
+  issues: ReviewIssue[];
+  storeName: string;
+  date: string;
+  receiptTotal: number;
+  itemsTotal: number;
+}
+
 export interface BatchError {
   fileId?: string;
   fileName?: string;
   /** 1-based page number for multi-page PDFs */
   page?: number;
-  stage: 'list' | 'download' | 'extract' | 'analyze' | 'append' | 'move';
+  stage:
+    | 'list'
+    | 'download'
+    | 'extract'
+    | 'analyze'
+    | 'review'
+    | 'append'
+    | 'move';
   message: string;
 }
 
@@ -66,6 +120,8 @@ export interface KakeiboBatchResult {
   analyzed: number;
   appended: number;
   appendedByFy: Record<string, number>;
+  /** Receipt pages held back for human review instead of being written */
+  reviewed: number;
   moved: number;
   errors: BatchError[];
   exitCode: 0 | 1;
