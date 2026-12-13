@@ -9,3 +9,7 @@ sample.jpg
 docker-compose.yml
 biome.json
 CLAUDE.json
+
+# Local credentials and user-specific configs
+gcp-service-account.json
+user-config.yaml

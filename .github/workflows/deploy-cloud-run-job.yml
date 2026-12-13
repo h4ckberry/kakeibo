@@ -16,6 +16,7 @@ env:
   GAR_REPOSITORY: ${{ vars.GAR_REPOSITORY }}
   IMAGE_NAME: ${{ vars.IMAGE_NAME }}
   CLOUD_RUN_JOB_NAME: ${{ vars.CLOUD_RUN_JOB_NAME }}
+  CLOUD_RUN_SERVICE_NAME: kakeibo-web
   CLOUD_RUN_REGION: ${{ vars.CLOUD_RUN_REGION }}
 
 jobs:
@@ -73,6 +74,20 @@ jobs:
             --region "$CLOUD_RUN_REGION" \
             --project "$GCP_PROJECT_ID" \
             --quiet
+
+      - name: Update Cloud Run Service image (mini app)
+        run: |
+          # The service is created once by hand (see docs); skip until it exists.
+          if gcloud run services describe "$CLOUD_RUN_SERVICE_NAME" \
+            --region "$CLOUD_RUN_REGION" --project "$GCP_PROJECT_ID" >/dev/null 2>&1; then
+            gcloud run services update "$CLOUD_RUN_SERVICE_NAME" \
+              --image "$IMAGE_URI" \
+              --region "$CLOUD_RUN_REGION" \
+              --project "$GCP_PROJECT_ID" \
+              --quiet
+          else
+            echo "Service $CLOUD_RUN_SERVICE_NAME not found; skipping"
+          fi
 
       - name: Execute Cloud Run Job
         run: |

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>わが家の家計簿</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+    <script src="/app.js" defer data-liff-id="{{LIFF_ID}}"></script>
+  </head>
+  <body>
+    <header>
+      <h1>わが家の家計簿</h1>
+      <select id="user-select" hidden aria-label="表示する家計簿"></select>
+    </header>
+    <nav id="tabs" hidden>
+      <button type="button" data-tab="home" class="active">ホーム</button>
+      <button type="button" data-tab="review">要確認</button>
+      <button type="button" data-tab="ingest">取り込み</button>
+      <button type="button" data-tab="spend">支出</button>
+    </nav>
+    <main id="main">
+      <p class="muted">読み込み中…</p>
+    </main>
+  </body>
+</html>
