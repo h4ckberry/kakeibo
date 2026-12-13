@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2500" height="843" viewBox="0 0 2500 843">
+  <rect width="2500" height="843" fill="#ffffff"/>
+  <rect width="2500" height="10" fill="#06c755"/>
+  <g stroke="#e5e7eb" stroke-width="6">
+    <line x1="625" y1="80" x2="625" y2="763"/>
+    <line x1="1250" y1="80" x2="1250" y2="763"/>
+    <line x1="1875" y1="80" x2="1875" y2="763"/>
+  </g>
+  <g font-family="Hiragino Maru Gothic ProN" font-size="96" fill="#1f2328" text-anchor="middle">
+    <text x="312" y="660">ホーム</text>
+    <text x="937" y="660">要確認</text>
+    <text x="1562" y="660">取り込み</text>
+    <text x="2187" y="660">支出</text>
+  </g>
+  <g fill="none" stroke="#06c755" stroke-width="22" stroke-linejoin="round" stroke-linecap="round">
+    <!-- home -->
+    <path d="M182 330 L312 210 L442 330"/>
+    <path d="M212 305 V470 H412 V305"/>
+    <rect x="282" y="390" width="60" height="80" fill="#06c755" stroke="none"/>
+    <!-- review: warning triangle -->
+    <path d="M937 205 L1067 455 H807 Z" stroke="#f59e0b"/>
+    <!-- ingest: tray with arrow -->
+    <path d="M1562 200 V375"/>
+    <path d="M1492 310 L1562 380 L1632 310"/>
+    <path d="M1442 390 V465 H1682 V390"/>
+    <!-- spend: bar chart -->
+    <path d="M2067 470 H2307"/>
+  </g>
+  <g fill="#f59e0b">
+    <rect x="926" y="290" width="22" height="90" rx="11"/>
+    <circle cx="937" cy="418" r="14"/>
+  </g>
+  <g fill="#06c755">
+    <rect x="2092" y="370" width="50" height="85" rx="8"/>
+    <rect x="2162" y="290" width="50" height="165" rx="8"/>
+    <rect x="2232" y="220" width="50" height="235" rx="8"/>
+  </g>
+</svg>

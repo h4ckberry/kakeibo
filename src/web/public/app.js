@@ -351,6 +351,13 @@ async function start() {
     return;
   }
 
+  // Rich menu buttons open e.g. https://miniapp.line.me/<LIFF ID>?tab=review
+  // (LIFF forwards the query string once init has finished).
+  const requestedTab = new URLSearchParams(location.search).get('tab');
+  if (requestedTab && Object.hasOwn(VIEWS, requestedTab)) {
+    state.tab = requestedTab;
+  }
+
   state.user = me.users[0];
   if (me.users.length > 1) {
     userSelect.replaceChildren(

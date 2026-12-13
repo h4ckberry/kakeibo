@@ -165,3 +165,23 @@ describe('loadWebEnv', () => {
     expect(env.LINE_LOGIN_CHANNEL_IDS).toEqual(['2013162255', '2013162258']);
   });
 });
+
+describe('buildRichMenu', () => {
+  test('four full-height buttons that open each tab', async () => {
+    const { buildRichMenu } = await import('../scripts/rich-menu');
+    const menu = buildRichMenu('2013162258-rOitKSR8');
+    expect(menu.size).toEqual({ width: 2500, height: 843 });
+    expect(menu.chatBarText.length).toBeLessThanOrEqual(14);
+    expect(menu.areas.map((area) => area.action.uri)).toEqual([
+      'https://miniapp.line.me/2013162258-rOitKSR8?tab=home',
+      'https://miniapp.line.me/2013162258-rOitKSR8?tab=review',
+      'https://miniapp.line.me/2013162258-rOitKSR8?tab=ingest',
+      'https://miniapp.line.me/2013162258-rOitKSR8?tab=spend',
+    ]);
+    const widths = menu.areas.reduce<number>(
+      (sum, area) => sum + area.bounds.width,
+      0,
+    );
+    expect(widths).toBe(2500);
+  });
+});
