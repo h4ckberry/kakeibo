@@ -136,6 +136,10 @@ export const UserConfigSchema = z
     spreadsheetId: z.string().min(1),
     driveInboxFolderId: z.string().min(1),
     driveProcessedFolderId: z.string().min(1),
+    /** LINE user IDs (U + 32 hex) that receive this user's run report */
+    lineUserIds: z
+      .array(z.string().regex(/^U[0-9a-f]{32}$/, 'invalid LINE user ID'))
+      .optional(),
   })
   .strict();
 

@@ -11,6 +11,8 @@ const envSchema = z.object({
     .min(1, 'USER_CONFIGS_PARAMETER is required'),
   USER_CONFIGS_VERSION: z.string().min(1, 'USER_CONFIGS_VERSION is required'),
   ADK_USER_CONFIG_ID: z.string().min(1).optional(),
+  /** Messaging API channel access token; reports are not sent when unset */
+  LINE_CHANNEL_ACCESS_TOKEN: z.string().min(1).optional(),
 });
 
 export const ENV = envSchema.parse(process.env);
