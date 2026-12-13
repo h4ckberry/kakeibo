@@ -4,6 +4,8 @@ import { runKakeiboBatch } from '../services/batch';
 import { loadUserConfigs } from '../services/config';
 import type { UserRunReport } from '../services/notify';
 import { notifyReports } from '../services/notify';
+import type { RunRecord } from '../services/run-history';
+import { buildRunRecord, saveRunRecord } from '../services/run-history';
 
 export async function runCloudRunJob(): Promise<void> {
   try {
@@ -14,8 +16,10 @@ export async function runCloudRunJob(): Promise<void> {
     log('INFO', 'Loaded user configs', { count: userConfigs.length });
     let finalExitCode: 0 | 1 = 0;
     const reports: { report: UserRunReport; recipients: string[] }[] = [];
+    const runRecords: RunRecord[] = [];
 
     for (const user of userConfigs) {
+      const startedAt = new Date();
       try {
         log('INFO', 'Starting user batch', { userId: user.id });
         const result = await runKakeiboBatch({
@@ -39,6 +43,15 @@ export async function runCloudRunJob(): Promise<void> {
           report: { userId: user.id, result },
           recipients: user.lineUserIds ?? [],
         });
+        runRecords.push(
+          buildRunRecord({
+            executionName: ENV.CLOUD_RUN_EXECUTION,
+            userId: user.id,
+            startedAt,
+            finishedAt: new Date(),
+            result,
+          }),
+        );
       } catch (error) {
         log('ERROR', 'Failed user batch', {
           userId: user.id,
@@ -49,7 +62,20 @@ export async function runCloudRunJob(): Promise<void> {
           report: { userId: user.id, failure: errorToMessage(error) },
           recipients: user.lineUserIds ?? [],
         });
+        runRecords.push(
+          buildRunRecord({
+            executionName: ENV.CLOUD_RUN_EXECUTION,
+            userId: user.id,
+            startedAt,
+            finishedAt: new Date(),
+            failure: errorToMessage(error),
+          }),
+        );
       }
+    }
+
+    if (!(await saveRunRecords(runRecords))) {
+      finalExitCode = 1;
     }
 
     const notified = await notifyReports(
@@ -65,4 +91,28 @@ export async function runCloudRunJob(): Promise<void> {
     log('ERROR', 'Batch job failed', { error: errorToMessage(error) });
     process.exitCode = 1;
   }
+}
+
+/** Returns false if any record could not be saved. */
+async function saveRunRecords(records: RunRecord[]): Promise<boolean> {
+  const bucket = ENV.RUN_HISTORY_BUCKET;
+  if (!bucket) {
+    log('WARN', 'RUN_HISTORY_BUCKET is not set; skipping run history');
+    return true;
+  }
+
+  let ok = true;
+  for (const record of records) {
+    try {
+      const name = await saveRunRecord(bucket, record);
+      log('INFO', 'Saved run history', { userId: record.userId, name });
+    } catch (error) {
+      log('ERROR', 'Failed to save run history', {
+        userId: record.userId,
+        error: errorToMessage(error),
+      });
+      ok = false;
+    }
+  }
+  return ok;
 }

@@ -117,8 +117,25 @@ export interface KakeiboBatchConfig {
   driveProcessedFolderId: string;
 }
 
+/** What happened to one inbox file in a run. */
+export interface RunFileSummary {
+  fileId: string;
+  fileName: string;
+  pageCount: number;
+  appendedRows: number;
+  /** Sum of the appended rows' amounts */
+  amount: number;
+  /** 1-based pages recorded on the 要確認 sheet */
+  reviewPages: number[];
+  /** 1-based pages without a readable receipt (card slips etc.) */
+  skippedPages: number[];
+  /** left_in_inbox: kept for the next run after a transient failure */
+  status: 'moved' | 'left_in_inbox';
+}
+
 export interface KakeiboBatchResult {
   found: number;
+  files: RunFileSummary[];
   analyzed: number;
   appended: number;
   appendedByFy: Record<string, number>;

@@ -14,6 +14,7 @@ function result(
 ): KakeiboBatchResult {
   return {
     found: 1,
+    files: [],
     analyzed: 1,
     appended: 38,
     appendedByFy: { FY26: 38 },

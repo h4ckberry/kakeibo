@@ -6,6 +6,7 @@ import type {
   ProcessedReceipt,
   ReceiptImage,
   ReviewEntry,
+  RunFileSummary,
   Transaction,
 } from '../types';
 import { analyzeAndReview } from './analyze-page';
@@ -30,7 +31,8 @@ import {
 } from './sheets';
 
 /** Outcome of reading one receipt file (an image or a multi-page PDF). */
-interface FileOutcome {
+export interface FileOutcome {
+  pageCount: number;
   transactions: Transaction[];
   reviewEntries: ReviewEntry[];
   errors: BatchError[];
@@ -62,6 +64,7 @@ async function processReceiptFile(
       error: errorToMessage(error),
     });
     return {
+      pageCount: 0,
       transactions: [],
       reviewEntries: [],
       errors: [{ ...fileRef, stage, message: errorToMessage(error) }],
@@ -72,6 +75,7 @@ async function processReceiptFile(
 
   const pageCount = pageImages.length;
   const outcome: FileOutcome = {
+    pageCount,
     transactions: [],
     reviewEntries: [],
     errors: [],
@@ -183,6 +187,7 @@ export async function runKakeiboBatch(
   const processedReceipts: ProcessedReceipt[] = [];
   const reviewEntries: ReviewEntry[] = [];
   const filesToMove: ReceiptImage[] = [];
+  const fileSummaries: Omit<RunFileSummary, 'status'>[] = [];
 
   for (const receiptImage of receiptImages) {
     const outcome = await processReceiptFile(
@@ -193,6 +198,7 @@ export async function runKakeiboBatch(
     );
     errors.push(...outcome.errors);
     reviewEntries.push(...outcome.reviewEntries);
+    fileSummaries.push(summarizeFile(receiptImage, outcome));
 
     if (outcome.transactions.length > 0) {
       processedReceipts.push({
@@ -264,6 +270,7 @@ export async function runKakeiboBatch(
   }
 
   let moved = 0;
+  const movedIds = new Set<string>();
   for (const file of filesToMove) {
     try {
       await moveFileToProcessed(file.id, {
@@ -271,6 +278,7 @@ export async function runKakeiboBatch(
         processedFolderId: config.driveProcessedFolderId,
       });
       moved += 1;
+      movedIds.add(file.id);
     } catch (error) {
       errors.push({
         fileId: file.id,
@@ -283,6 +291,10 @@ export async function runKakeiboBatch(
 
   const result = buildResult({
     found: receiptImages.length,
+    files: fileSummaries.map((summary) => ({
+      ...summary,
+      status: movedIds.has(summary.fileId) ? 'moved' : 'left_in_inbox',
+    })),
     analyzed: processedReceipts.length,
     appended: totalAppended,
     appendedByFy,
@@ -308,9 +320,35 @@ export async function runKakeiboBatch(
   return result;
 }
 
+export function summarizeFile(
+  receiptImage: ReceiptImage,
+  outcome: FileOutcome,
+): Omit<RunFileSummary, 'status'> {
+  const pagesOf = (errors: BatchError[]): number[] =>
+    errors
+      .map((error) => error.page)
+      .filter((page): page is number => page !== undefined);
+
+  return {
+    fileId: receiptImage.id,
+    fileName: receiptImage.name,
+    pageCount: outcome.pageCount,
+    appendedRows: outcome.transactions.length,
+    amount: outcome.transactions.reduce<number>(
+      (sum, transaction) => sum + transaction.amount,
+      0,
+    ),
+    reviewPages: pagesOf(
+      outcome.errors.filter((error) => error.stage === 'review'),
+    ),
+    skippedPages: pagesOf(outcome.errors.filter((error) => error.unreadable)),
+  };
+}
+
 function emptyResult(exitCode: 0 | 1): KakeiboBatchResult {
   return {
     found: 0,
+    files: [],
     analyzed: 0,
     appended: 0,
     appendedByFy: {},

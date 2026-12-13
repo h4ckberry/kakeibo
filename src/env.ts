@@ -13,6 +13,10 @@ const envSchema = z.object({
   ADK_USER_CONFIG_ID: z.string().min(1).optional(),
   /** Messaging API channel access token; reports are not sent when unset */
   LINE_CHANNEL_ACCESS_TOKEN: z.string().min(1).optional(),
+  /** GCS bucket for run history; history is not saved when unset */
+  RUN_HISTORY_BUCKET: z.string().min(1).optional(),
+  /** Set by Cloud Run Jobs */
+  CLOUD_RUN_EXECUTION: z.string().min(1).optional(),
 });
 
 export const ENV = envSchema.parse(process.env);
