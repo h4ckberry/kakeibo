@@ -148,3 +148,6 @@ gcp-service-account.json
 # Local development artifacts
 .cursor/
 sample.jpg
+
+# Local-only docs with environment values (the repo is public)
+*.local.md

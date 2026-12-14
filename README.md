@@ -1,2 +1,10 @@
 # kakeibo
-自作の家計簿管理ツール
+
+自作の家計簿管理ツールです。レシート画像を入力として受け取り、AIモデルによる解析結果を取引データとして構造化し、家計簿として扱える形に保存します。
+
+設計文書の構成を参照してください。
+
+- [HLD: 高レベル設計](docs/hld/architecture.md)
+- [LLD: GCPインフラストラクチャ設計](docs/lld/gcp-infrastructure.md)
+- [LLD: LINE 連携・処理履歴・ミニアプリ](docs/lld/line-integration.md)
+- [ADR: アーキテクチャ決定記録](docs/adr/README.md)
