@@ -151,3 +151,6 @@ sample.jpg
 
 # Local-only docs with environment values (the repo is public)
 *.local.md
+
+# User-specific config (spreadsheet / folder IDs)
+user-config.yaml
