@@ -51,12 +51,140 @@ describe('aggregate', () => {
       ['', '空行', '', '', '', '', ''],
     ]);
     expect(totalsByMonth(rows, ['2026-11', '2026-12'])).toEqual([
-      { month: '2026-11', amount: 600, rows: 1, receipts: 1 },
-      { month: '2026-12', amount: 1320, rows: 3, receipts: 2 },
+      {
+        month: '2026-11',
+        amount: 600,
+        income: 0,
+        expense: 600,
+        balance: -600,
+        fixedExpense: 0,
+        variableExpense: 600,
+        specialExpense: 0,
+        rows: 1,
+        receipts: 1,
+      },
+      {
+        month: '2026-12',
+        amount: 1320,
+        income: 0,
+        expense: 1320,
+        balance: -1320,
+        fixedExpense: 0,
+        variableExpense: 1320,
+        specialExpense: 0,
+        rows: 3,
+        receipts: 2,
+      },
     ]);
     expect(totalsByCategory(rows, '2026-12')).toEqual([
       { name: '日用品', amount: 1200 },
       { name: '食費', amount: 120 },
+    ]);
+  });
+
+  test('aggregates PL (income, expense natures, transfers, categories)', () => {
+    const rows = toLedgerRows([
+      // Legacy A:G row -> falls back to 支出 / 変動費
+      ['2026-12-01', 'スーパー', '食費', '', '', '野菜', 2000],
+      // Fixed recurring expense
+      [
+        '2026-12-27',
+        '家賃',
+        '住居費',
+        '家賃',
+        '家賃',
+        '家賃',
+        100000,
+        '支出',
+        '固定費',
+        'recurring',
+        '銀行A',
+        'recurring:2026-12:家賃|100000|27',
+      ],
+      // Special manual expense
+      [
+        '2026-12-20',
+        '家電店',
+        '家具家電',
+        '',
+        '',
+        '炊飯器',
+        30000,
+        '支出',
+        '特別費',
+        'manual',
+        'クレカA',
+        '',
+      ],
+      // Recurring income
+      [
+        '2026-12-25',
+        '給与',
+        '給与',
+        '本業',
+        '本業',
+        '給与',
+        350000,
+        '収入',
+        '定期収入',
+        'recurring',
+        '銀行A',
+        'recurring:2026-12:給与|350000|25',
+      ],
+      // Extra income
+      [
+        '2026-12-10',
+        '賞与',
+        '賞与',
+        '',
+        '',
+        '冬ボーナス',
+        50000,
+        '収入',
+        '臨時収入',
+        'manual',
+        '銀行A',
+        '',
+      ],
+      // Transfer -> excluded from both income and expense
+      [
+        '2026-12-26',
+        '口座振替',
+        '振替',
+        '',
+        '',
+        '貯蓄口座へ移動',
+        80000,
+        '振替',
+        '固定費',
+        'recurring',
+        '銀行A',
+        'recurring:2026-12:口座振替|80000|26',
+      ],
+    ]);
+
+    expect(totalsByMonth(rows, ['2026-12'])).toEqual([
+      {
+        month: '2026-12',
+        amount: 132000,
+        income: 400000,
+        expense: 132000,
+        balance: 268000,
+        fixedExpense: 100000,
+        variableExpense: 2000,
+        specialExpense: 30000,
+        rows: 5,
+        receipts: 1,
+      },
+    ]);
+    expect(totalsByCategory(rows, '2026-12')).toEqual([
+      { name: '住居費', amount: 100000 },
+      { name: '家具家電', amount: 30000 },
+      { name: '食費', amount: 2000 },
+    ]);
+    expect(totalsByCategory(rows, '2026-12', '収入')).toEqual([
+      { name: '給与', amount: 350000 },
+      { name: '賞与', amount: 50000 },
     ]);
   });
 
@@ -222,6 +350,12 @@ describe('/api/internal/summary', () => {
       reviews: [],
       months: [],
       categories: {
+        month: '2026-12',
+        current: [],
+        previousMonth: '2026-11',
+        previous: [],
+      },
+      incomeCategories: {
         month: '2026-12',
         current: [],
         previousMonth: '2026-11',

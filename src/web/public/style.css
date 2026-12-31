@@ -8,6 +8,9 @@
   --error: #dc2626;
   --bar: #9ccfb0;
   --bar-strong: #06c755;
+  --fixed: #3b82f6;
+  --variable: #06c755;
+  --special: #f59e0b;
 }
 * {
   box-sizing: border-box;
@@ -154,4 +157,111 @@ code {
   padding: 2px 4px;
   border-radius: 4px;
   word-break: break-all;
+}
+.strong {
+  font-weight: 600;
+}
+.pl-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.badge {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+.badge-ok {
+  background: #dcfce7;
+  color: #15803d;
+}
+.badge-error {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+.pl-pair {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  margin: 10px 0 6px;
+}
+.sub-num {
+  font-size: 18px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.breakdown {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid #f0f0f0;
+  text-align: center;
+}
+.breakdown-compact {
+  margin: 8px 0 12px;
+  padding: 8px 0;
+  border-top: 1px solid #f0f0f0;
+  border-bottom: 1px solid #f0f0f0;
+}
+.num-sm {
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.pl-table {
+  display: grid;
+  gap: 2px;
+  font-size: 13px;
+}
+.pl-row {
+  display: grid;
+  grid-template-columns: 36px 1fr 1fr 1fr;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 4px;
+  border-bottom: 1px solid #f0f0f0;
+}
+.pl-row:last-child {
+  border-bottom: 0;
+}
+.pl-head {
+  padding-top: 0;
+  border-bottom: 1px solid #e5e7eb;
+}
+.pl-row.current {
+  background: #f0fdf4;
+  border-radius: 6px;
+  font-weight: 600;
+}
+.legend {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  margin-right: 4px;
+  vertical-align: -1px;
+}
+.bar-stack {
+  display: flex;
+}
+.seg-fixed {
+  background: var(--fixed);
+  height: 100%;
+}
+.seg-variable {
+  background: var(--variable);
+  height: 100%;
+}
+.seg-special {
+  background: var(--special);
+  height: 100%;
 }

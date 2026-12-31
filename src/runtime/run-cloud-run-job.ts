@@ -4,6 +4,7 @@ import { runKakeiboBatch } from '../services/batch';
 import { loadUserConfigs } from '../services/config';
 import type { UserRunReport } from '../services/notify';
 import { notifyReports } from '../services/notify';
+import { runRecurringEntries } from '../services/recurring';
 import type { RunRecord } from '../services/run-history';
 import { buildRunRecord, saveRunRecord } from '../services/run-history';
 
@@ -22,7 +23,7 @@ export async function runCloudRunJob(): Promise<void> {
       const startedAt = new Date();
       try {
         log('INFO', 'Starting user batch', { userId: user.id });
-        const result = await runKakeiboBatch({
+        const batchResult = await runKakeiboBatch({
           spreadsheetId: user.spreadsheetId,
           azureOpenAiApiKey: ENV.AZURE_OPENAI_API_KEY,
           azureOpenAiEndpoint: ENV.AZURE_OPENAI_ENDPOINT,
@@ -31,9 +32,44 @@ export async function runCloudRunJob(): Promise<void> {
           driveProcessedFolderId: user.driveProcessedFolderId,
         });
 
+        let result = batchResult;
+        try {
+          const recurring = await runRecurringEntries({
+            spreadsheetId: user.spreadsheetId,
+          });
+          log('INFO', 'Completed user recurring', {
+            userId: user.id,
+            sheetFound: recurring.sheetFound,
+            fiscalYear: recurring.fiscalYear,
+            dueRules: recurring.dueRules,
+            appended: recurring.appended,
+            skippedExisting: recurring.skippedExisting,
+          });
+          if (recurring.appended > 0) {
+            result = {
+              ...batchResult,
+              recurringAppended: recurring.appended,
+            };
+          }
+        } catch (error) {
+          log('ERROR', 'Failed user recurring', {
+            userId: user.id,
+            error: errorToMessage(error),
+          });
+          result = {
+            ...batchResult,
+            errors: [
+              ...batchResult.errors,
+              { stage: 'recurring', message: errorToMessage(error) },
+            ],
+            exitCode: 1,
+          };
+        }
+
         log('INFO', 'Completed user batch', {
           userId: user.id,
           exitCode: result.exitCode,
+          recurringAppended: result.recurringAppended ?? 0,
         });
 
         if (result.exitCode !== 0) {

@@ -46,6 +46,12 @@ export interface Dashboard {
     previousMonth: string;
     previous: CategoryTotal[];
   };
+  incomeCategories: {
+    month: string;
+    current: CategoryTotal[];
+    previousMonth: string;
+    previous: CategoryTotal[];
+  };
 }
 
 async function loadRecentRuns(
@@ -100,7 +106,7 @@ async function loadSheetData(spreadsheetId: string, months: string[]) {
 
   const fySheets = fiscalYearsFor(months).filter((name) => titles.has(name));
   const ranges = [
-    ...fySheets.map((name) => `${name}!A2:G`),
+    ...fySheets.map((name) => `${name}!A2:L`),
     ...(titles.has(REVIEW_SHEET_NAME) ? [`${REVIEW_SHEET_NAME}!A2:I`] : []),
   ];
   if (ranges.length === 0) {
@@ -157,7 +163,12 @@ export async function buildDashboard(
     inboxWaiting,
     lastRunAt: runs[0]?.startedAt ?? null,
     runs: runs
-      .filter((run) => run.outcome === 'failed' || (run.result?.found ?? 0) > 0)
+      .filter(
+        (run) =>
+          run.outcome === 'failed' ||
+          (run.result?.found ?? 0) > 0 ||
+          (run.result?.recurringAppended ?? 0) > 0,
+      )
       .slice(0, RUNS_SHOWN)
       .map(toRunSummary),
     reviewCount: reviews.length,
@@ -165,9 +176,15 @@ export async function buildDashboard(
     months: totalsByMonth(sheetData.ledger, months),
     categories: {
       month: currentMonth,
-      current: totalsByCategory(sheetData.ledger, currentMonth),
+      current: totalsByCategory(sheetData.ledger, currentMonth, '支出'),
       previousMonth: lastMonth,
-      previous: totalsByCategory(sheetData.ledger, lastMonth),
+      previous: totalsByCategory(sheetData.ledger, lastMonth, '支出'),
+    },
+    incomeCategories: {
+      month: currentMonth,
+      current: totalsByCategory(sheetData.ledger, currentMonth, '収入'),
+      previousMonth: lastMonth,
+      previous: totalsByCategory(sheetData.ledger, lastMonth, '収入'),
     },
   };
 }

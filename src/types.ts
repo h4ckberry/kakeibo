@@ -12,6 +12,37 @@ export const TransactionSchema = z.object({
 
 export const TransactionsSchema = z.array(TransactionSchema).min(1);
 
+export const FLOW_TYPES = ['支出', '収入', '振替'] as const;
+export type FlowType = (typeof FLOW_TYPES)[number];
+export const FlowTypeSchema = z.enum(FLOW_TYPES);
+
+export const EXPENSE_NATURES = [
+  '変動費',
+  '固定費',
+  '特別費',
+  '定期収入',
+  '臨時収入',
+] as const;
+export type ExpenseNature = (typeof EXPENSE_NATURES)[number];
+export const ExpenseNatureSchema = z.enum(EXPENSE_NATURES);
+
+export const ENTRY_SOURCES = ['receipt', 'recurring', 'manual'] as const;
+export type EntrySource = (typeof ENTRY_SOURCES)[number];
+export const EntrySourceSchema = z.enum(ENTRY_SOURCES);
+
+export const LedgerEntrySchema = TransactionSchema.extend({
+  flowType: FlowTypeSchema.optional(),
+  expenseNature: ExpenseNatureSchema.optional(),
+  source: EntrySourceSchema.optional(),
+  paymentAccount: z.string().optional(),
+  refId: z.string().optional(),
+});
+
+export const LedgerEntriesSchema = z.array(LedgerEntrySchema).min(1);
+
+export type LedgerEntry = z.infer<typeof LedgerEntrySchema>;
+export type LedgerEntries = z.infer<typeof LedgerEntriesSchema>;
+
 /** Raw model output for one receipt image. */
 export const ReceiptAnalysisSchema = z.object({
   items: z.array(TransactionSchema),
@@ -53,7 +84,7 @@ export interface RecentItem {
 export interface ProcessedReceipt {
   fileId: string;
   fileName: string;
-  transactions: Transaction[];
+  transactions: LedgerEntry[];
 }
 
 export interface ReceiptAnalysis {
@@ -104,7 +135,8 @@ export interface BatchError {
     | 'analyze'
     | 'review'
     | 'append'
-    | 'move';
+    | 'move'
+    | 'recurring';
   message: string;
 }
 
@@ -139,6 +171,8 @@ export interface KakeiboBatchResult {
   analyzed: number;
   appended: number;
   appendedByFy: Record<string, number>;
+  /** Number of rows appended by recurring auto-posting in this run */
+  recurringAppended?: number;
   /** Receipt pages held back for human review instead of being written */
   reviewed: number;
   moved: number;

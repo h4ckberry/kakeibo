@@ -1,4 +1,5 @@
 import type { RunRecord } from '../services/run-history';
+import { EXPENSE_NATURES, type ExpenseNature, type FlowType } from '../types';
 
 /** Days between the Sheets epoch (1899-12-30) and the Unix epoch. */
 const SHEETS_EPOCH_OFFSET_DAYS = 25569;
@@ -9,13 +10,25 @@ export interface LedgerRow {
   storeName: string;
   majorCategory: string;
   amount: number;
+  flowType: FlowType;
+  expenseNature: ExpenseNature;
+  source: string;
+  paymentAccount: string;
+  refId: string;
 }
 
 export interface MonthTotal {
   month: string;
+  /** Backward-compatible alias for expense */
   amount: number;
+  income: number;
+  expense: number;
+  balance: number;
+  fixedExpense: number;
+  variableExpense: number;
+  specialExpense: number;
   rows: number;
-  /** Distinct (date, store) pairs, a stand-in for receipts */
+  /** Distinct (date, store) pairs for receipt rows, a stand-in for receipts */
   receipts: number;
 }
 
@@ -41,6 +54,7 @@ export interface RunSummary {
   outcome: RunRecord['outcome'];
   found: number;
   appended: number;
+  recurringAppended?: number;
   reviewed: number;
   failure?: string;
   files: {
@@ -83,7 +97,23 @@ export function toAmount(value: unknown): number | undefined {
   return undefined;
 }
 
-/** Turn FY sheet rows (A:G, header excluded) into ledger rows, dropping junk. */
+function normalizeFlowType(value: unknown): FlowType {
+  const trimmed = String(value ?? '').trim();
+  if (trimmed === '収入' || trimmed === '振替') {
+    return trimmed;
+  }
+  return '支出';
+}
+
+function normalizeExpenseNature(value: unknown): ExpenseNature {
+  const trimmed = String(value ?? '').trim();
+  if ((EXPENSE_NATURES as readonly string[]).includes(trimmed)) {
+    return trimmed as ExpenseNature;
+  }
+  return '変動費';
+}
+
+/** Turn FY sheet rows (A:L, header excluded) into ledger rows, dropping junk. */
 export function toLedgerRows(values: unknown[][]): LedgerRow[] {
   return values.reduce<LedgerRow[]>((rows, row) => {
     const date = toIsoDate(row[0]);
@@ -94,6 +124,11 @@ export function toLedgerRows(values: unknown[][]): LedgerRow[] {
         storeName: String(row[1] ?? '').trim(),
         majorCategory: String(row[2] ?? '').trim() || '未分類',
         amount,
+        flowType: normalizeFlowType(row[7]),
+        expenseNature: normalizeExpenseNature(row[8]),
+        source: String(row[9] ?? '').trim(),
+        paymentAccount: String(row[10] ?? '').trim(),
+        refId: String(row[11] ?? '').trim(),
       });
     }
     return rows;
@@ -129,13 +164,46 @@ export function totalsByMonth(
   months: string[],
 ): MonthTotal[] {
   return months.map((month) => {
-    const inMonth = rows.filter((row) => row.date.startsWith(month));
+    const inMonth = rows.filter(
+      (row) => row.date.startsWith(month) && row.flowType !== '振替',
+    );
+    const incomeRows = inMonth.filter((row) => row.flowType === '収入');
+    const expenseRows = inMonth.filter((row) => row.flowType === '支出');
+    const receiptRows = expenseRows.filter(
+      (row) => row.source === '' || row.source === 'receipt',
+    );
+
+    const income = incomeRows.reduce<number>((sum, row) => sum + row.amount, 0);
+    const expense = expenseRows.reduce<number>(
+      (sum, row) => sum + row.amount,
+      0,
+    );
+    let fixedExpense = 0;
+    let variableExpense = 0;
+    let specialExpense = 0;
+    for (const row of expenseRows) {
+      if (row.expenseNature === '固定費') {
+        fixedExpense += row.amount;
+      } else if (row.expenseNature === '特別費') {
+        specialExpense += row.amount;
+      } else {
+        variableExpense += row.amount;
+      }
+    }
+
     return {
       month,
-      amount: inMonth.reduce<number>((sum, row) => sum + row.amount, 0),
+      amount: expense,
+      income,
+      expense,
+      balance: income - expense,
+      fixedExpense,
+      variableExpense,
+      specialExpense,
       rows: inMonth.length,
-      receipts: new Set(inMonth.map((row) => `${row.date}|${row.storeName}`))
-        .size,
+      receipts: new Set(
+        receiptRows.map((row) => `${row.date}|${row.storeName}`),
+      ).size,
     };
   });
 }
@@ -143,9 +211,10 @@ export function totalsByMonth(
 export function totalsByCategory(
   rows: LedgerRow[],
   month: string,
+  flowType: '支出' | '収入' = '支出',
 ): CategoryTotal[] {
   const totals = rows
-    .filter((row) => row.date.startsWith(month))
+    .filter((row) => row.date.startsWith(month) && row.flowType === flowType)
     .reduce<Record<string, number>>((acc, row) => {
       acc[row.majorCategory] = (acc[row.majorCategory] ?? 0) + row.amount;
       return acc;
@@ -187,6 +256,9 @@ export function toRunSummary(record: RunRecord): RunSummary {
     outcome: record.outcome,
     found: result?.found ?? 0,
     appended: result?.appended ?? 0,
+    ...(result?.recurringAppended
+      ? { recurringAppended: result.recurringAppended }
+      : {}),
     reviewed: result?.reviewed ?? 0,
     ...(record.failure ? { failure: record.failure } : {}),
     files: (result?.files ?? []).map((file) => ({

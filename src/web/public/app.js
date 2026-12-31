@@ -8,7 +8,18 @@ const userSelect = document.getElementById('user-select');
 
 const state = { tab: 'home', user: '', dashboard: null };
 
-const yen = (value) => `¥${Math.round(value).toLocaleString('ja-JP')}`;
+const yen = (value) => {
+  const rounded = Math.round(value);
+  const abs = Math.abs(rounded).toLocaleString('ja-JP');
+  return rounded < 0 ? `-¥${abs}` : `¥${abs}`;
+};
+const signedYen = (value) => {
+  const rounded = Math.round(value);
+  const abs = Math.abs(rounded).toLocaleString('ja-JP');
+  if (rounded > 0) return `+¥${abs}`;
+  if (rounded < 0) return `-¥${abs}`;
+  return '¥0';
+};
 const monthLabel = (month) => `${Number(month.slice(5, 7))}月`;
 const dateTime = (iso) =>
   new Intl.DateTimeFormat('ja-JP', {
@@ -95,7 +106,11 @@ function runCard(run) {
       h('strong', {}, dateTime(run.startedAt)),
       status,
     ),
-    h('div', { class: 'muted' }, `${run.found}ファイル → ${run.appended}行`),
+    h(
+      'div',
+      { class: 'muted' },
+      `${run.found}ファイル → ${run.appended}行${run.recurringAppended ? `・定期計上 ${run.recurringAppended}件` : ''}`,
+    ),
     run.failure ? h('div', { class: 'error reason' }, run.failure) : null,
     run.files.map((file) =>
       h(
@@ -114,24 +129,80 @@ function runCard(run) {
 function homeView(d) {
   const thisMonth = d.months.at(-1);
   const lastMonth = d.months.at(-2);
-  const diff = thisMonth && lastMonth ? thisMonth.amount - lastMonth.amount : 0;
+  const income = thisMonth?.income ?? 0;
+  const expense = thisMonth?.expense ?? thisMonth?.amount ?? 0;
+  const balance = thisMonth?.balance ?? income - expense;
+  const fixed = thisMonth?.fixedExpense ?? 0;
+  const variable = thisMonth?.variableExpense ?? expense;
+  const special = thisMonth?.specialExpense ?? 0;
+  const lastExpense = lastMonth ? (lastMonth.expense ?? lastMonth.amount) : 0;
+  const diff = thisMonth && lastMonth ? expense - lastExpense : 0;
+  const isSurplus = balance >= 0;
+
   return [
     h(
       'section',
       { class: 'card' },
       h(
         'div',
-        { class: 'muted' },
-        `${monthLabel(d.currentMonth)}の支出（取り込み済み分）`,
+        { class: 'pl-header' },
+        h('span', { class: 'muted' }, `${monthLabel(d.currentMonth)}の収支差`),
+        h(
+          'span',
+          { class: `badge ${isSurplus ? 'badge-ok' : 'badge-error'}` },
+          isSurplus ? '黒字' : '赤字',
+        ),
       ),
-      h('div', { class: 'big' }, yen(thisMonth?.amount ?? 0)),
+      h(
+        'div',
+        { class: `big ${isSurplus ? 'ok' : 'error'}` },
+        signedYen(balance),
+      ),
+      h(
+        'div',
+        { class: 'pl-pair' },
+        h(
+          'div',
+          {},
+          h('div', { class: 'muted' }, '収入'),
+          h('div', { class: 'sub-num ok' }, yen(income)),
+        ),
+        h(
+          'div',
+          {},
+          h('div', { class: 'muted' }, '支出'),
+          h('div', { class: 'sub-num' }, yen(expense)),
+        ),
+      ),
       lastMonth
         ? h(
             'div',
             { class: 'muted' },
-            `先月 ${yen(lastMonth.amount)}（${diff >= 0 ? '+' : ''}${yen(diff).replace('¥-', '-¥')}）`,
+            `先月支出 ${yen(lastExpense)}（${signedYen(diff)}）`,
           )
         : null,
+      h(
+        'div',
+        { class: 'breakdown' },
+        h(
+          'div',
+          {},
+          h('div', { class: 'muted' }, '固定費'),
+          h('div', { class: 'num-sm' }, yen(fixed)),
+        ),
+        h(
+          'div',
+          {},
+          h('div', { class: 'muted' }, '変動費'),
+          h('div', { class: 'num-sm' }, yen(variable)),
+        ),
+        h(
+          'div',
+          {},
+          h('div', { class: 'muted' }, '特別費'),
+          h('div', { class: 'num-sm' }, yen(special)),
+        ),
+      ),
     ),
     h(
       'section',
@@ -279,33 +350,153 @@ function categoryCard(title, items) {
   );
 }
 
+function stackedExpenseBars(months, max, currentKey) {
+  const pct = (value) => (max > 0 ? Math.max(0, (value / max) * 100) : 0);
+  return h(
+    'div',
+    { class: 'bars' },
+    months.map((m) => {
+      const expense = m.expense ?? m.amount ?? 0;
+      const fixed = m.fixedExpense ?? 0;
+      const variable = m.variableExpense ?? expense;
+      const special = m.specialExpense ?? 0;
+      return h(
+        'div',
+        { class: 'bar-row' },
+        h(
+          'span',
+          { class: m.month === currentKey ? 'strong' : '' },
+          monthLabel(m.month),
+        ),
+        h(
+          'div',
+          { class: 'bar-track bar-stack' },
+          h('div', { class: 'seg-fixed', style: `width:${pct(fixed)}%` }),
+          h('div', { class: 'seg-variable', style: `width:${pct(variable)}%` }),
+          h('div', { class: 'seg-special', style: `width:${pct(special)}%` }),
+        ),
+        h('span', { class: 'num-cell' }, yen(expense)),
+      );
+    }),
+  );
+}
+
 function spendView(d) {
-  const max = Math.max(...d.months.map((m) => m.amount));
-  return [
+  const maxExpense = Math.max(
+    0,
+    ...d.months.map((m) => m.expense ?? m.amount ?? 0),
+  );
+  const thisMonth = d.months.at(-1);
+  const incomeCurrent = d.incomeCategories?.current ?? [];
+
+  const cards = [
     h(
       'section',
       { class: 'card' },
-      h('h2', {}, '月別の支出'),
-      bars(
-        d.months.map((m) => ({
-          key: m.month,
-          label: monthLabel(m.month),
-          value: m.amount,
-          text: yen(m.amount),
-        })),
-        max,
-        d.currentMonth,
+      h('h2', {}, '月別の収支'),
+      h(
+        'div',
+        { class: 'pl-table' },
+        h(
+          'div',
+          { class: 'pl-row pl-head muted' },
+          h('span', {}, '月'),
+          h('span', { class: 'num-cell' }, '収入'),
+          h('span', { class: 'num-cell' }, '支出'),
+          h('span', { class: 'num-cell' }, '収支差'),
+        ),
+        [...d.months].reverse().map((m) => {
+          const income = m.income ?? 0;
+          const expense = m.expense ?? m.amount ?? 0;
+          const balance = m.balance ?? income - expense;
+          return h(
+            'div',
+            { class: `pl-row${m.month === d.currentMonth ? ' current' : ''}` },
+            h('span', {}, monthLabel(m.month)),
+            h('span', { class: 'num-cell' }, yen(income)),
+            h('span', { class: 'num-cell' }, yen(expense)),
+            h(
+              'span',
+              { class: `num-cell ${balance >= 0 ? 'ok' : 'error'}` },
+              signedYen(balance),
+            ),
+          );
+        }),
       ),
     ),
+    h(
+      'section',
+      { class: 'card' },
+      h('h2', {}, '月別の支出（費目性質内訳）'),
+      h(
+        'div',
+        { class: 'legend muted' },
+        h('span', {}, h('i', { class: 'dot seg-fixed' }), '固定費'),
+        h('span', {}, h('i', { class: 'dot seg-variable' }), '変動費'),
+        h('span', {}, h('i', { class: 'dot seg-special' }), '特別費'),
+      ),
+      thisMonth
+        ? h(
+            'div',
+            { class: 'breakdown breakdown-compact' },
+            h(
+              'div',
+              {},
+              h(
+                'div',
+                { class: 'muted' },
+                `${monthLabel(d.currentMonth)} 固定`,
+              ),
+              h('div', { class: 'num-sm' }, yen(thisMonth.fixedExpense ?? 0)),
+            ),
+            h(
+              'div',
+              {},
+              h(
+                'div',
+                { class: 'muted' },
+                `${monthLabel(d.currentMonth)} 変動`,
+              ),
+              h(
+                'div',
+                { class: 'num-sm' },
+                yen(thisMonth.variableExpense ?? thisMonth.amount ?? 0),
+              ),
+            ),
+            h(
+              'div',
+              {},
+              h(
+                'div',
+                { class: 'muted' },
+                `${monthLabel(d.currentMonth)} 特別`,
+              ),
+              h('div', { class: 'num-sm' }, yen(thisMonth.specialExpense ?? 0)),
+            ),
+          )
+        : null,
+      stackedExpenseBars(d.months, maxExpense, d.currentMonth),
+    ),
     categoryCard(
-      `${monthLabel(d.categories.month)}の大項目別`,
+      `${monthLabel(d.categories.month)}の支出（大項目別）`,
       d.categories.current,
     ),
     categoryCard(
-      `${monthLabel(d.categories.previousMonth)}の大項目別`,
+      `${monthLabel(d.categories.previousMonth)}の支出（大項目別）`,
       d.categories.previous,
     ),
   ];
+
+  if (incomeCurrent.length > 0) {
+    cards.push(
+      categoryCard(
+        `${monthLabel(d.incomeCategories.month)}の収入（大項目別）`,
+        incomeCurrent,
+      ),
+    );
+  }
+
+  return cards;
 }
 
 const VIEWS = {

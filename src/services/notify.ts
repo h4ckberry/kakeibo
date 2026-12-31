@@ -23,7 +23,11 @@ export function shouldNotify(report: UserRunReport): boolean {
     return true;
   }
 
-  return report.result.found > 0 || report.result.errors.length > 0;
+  return (
+    report.result.found > 0 ||
+    (report.result.recurringAppended ?? 0) > 0 ||
+    report.result.errors.length > 0
+  );
 }
 
 function formatTokyoDateTime(now: Date): string {
@@ -81,10 +85,16 @@ export function buildReportMessage(report: UserRunReport, now: Date): string {
     (error) => error.stage !== 'review' && !error.unreadable,
   );
 
-  const lines = [
-    header,
-    `✅ ${result.found}ファイル → ${result.appended}行${formatAppended(result.appendedByFy)}`,
-  ];
+  const recurringAppended = result.recurringAppended ?? 0;
+  const lines = [header];
+  if (result.found > 0 || result.appended > 0 || recurringAppended === 0) {
+    lines.push(
+      `✅ ${result.found}ファイル → ${result.appended}行${formatAppended(result.appendedByFy)}`,
+    );
+  }
+  if (recurringAppended > 0) {
+    lines.push(`🔁 定期計上 ${recurringAppended}件`);
+  }
   if (reviews.length > 0) {
     lines.push(
       `🟡 要確認 ${reviews.length}件（要確認シート）`,

@@ -3,6 +3,7 @@ import { generateObject } from 'ai';
 import { errorToMessage } from '../logger';
 import {
   type Category,
+  type LedgerEntry,
   type ProcessedReceipt,
   type ReceiptAnalysis,
   ReceiptAnalysisSchema,
@@ -140,8 +141,8 @@ export function getFiscalYear(dateStr: string): string {
 
 export function groupTransactionsByFiscalYear(
   receipts: ProcessedReceipt[],
-): Record<string, Transaction[]> {
-  const fiscalYearGroups: Record<string, Transaction[]> = {};
+): Record<string, LedgerEntry[]> {
+  const fiscalYearGroups: Record<string, LedgerEntry[]> = {};
 
   for (const receipt of receipts) {
     for (const transaction of receipt.transactions) {

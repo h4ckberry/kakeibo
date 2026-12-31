@@ -31,6 +31,12 @@ describe('shouldNotify', () => {
     expect(shouldNotify({ userId: 'u', result: result({ found: 0 }) })).toBe(
       false,
     );
+    expect(
+      shouldNotify({
+        userId: 'u',
+        result: result({ found: 0, appended: 0, recurringAppended: 2 }),
+      }),
+    ).toBe(true);
     expect(shouldNotify({ userId: 'u', result: result() })).toBe(true);
     expect(shouldNotify({ userId: 'u', failure: 'boom' })).toBe(true);
   });
@@ -90,6 +96,33 @@ describe('buildReportMessage', () => {
     expect(
       buildReportMessage({ userId: 'kota', failure: 'Sheets down' }, NOW),
     ).toContain('❌ 処理が途中で失敗しました\nSheets down');
+  });
+
+  test('reports recurring auto-posted count', () => {
+    const recurringOnly = buildReportMessage(
+      {
+        userId: 'family',
+        result: result({
+          found: 0,
+          appended: 0,
+          appendedByFy: {},
+          recurringAppended: 2,
+        }),
+      },
+      NOW,
+    );
+    expect(recurringOnly).toContain('🔁 定期計上 2件');
+    expect(recurringOnly).not.toContain('0ファイル');
+
+    const withReceipts = buildReportMessage(
+      {
+        userId: 'family',
+        result: result({ recurringAppended: 1 }),
+      },
+      NOW,
+    );
+    expect(withReceipts).toContain('✅ 1ファイル → 38行（FY26 38）');
+    expect(withReceipts).toContain('🔁 定期計上 1件');
   });
 
   test('caps long lists', () => {

@@ -204,7 +204,14 @@ export async function runKakeiboBatch(
       processedReceipts.push({
         fileId: receiptImage.id,
         fileName: receiptImage.name,
-        transactions: outcome.transactions,
+        transactions: outcome.transactions.map((transaction) => ({
+          ...transaction,
+          flowType: '支出' as const,
+          expenseNature: '変動費' as const,
+          source: 'receipt' as const,
+          paymentAccount: '',
+          refId: receiptImage.id,
+        })),
       });
     }
 

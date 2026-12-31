@@ -3,13 +3,13 @@ import { google } from 'googleapis';
 import { log } from '../logger';
 import {
   type Category,
+  type LedgerEntries,
+  LedgerEntriesSchema,
   type RecentItem,
   type ReviewEntry,
-  type Transactions,
-  TransactionsSchema,
 } from '../types';
 
-const SHEET_HEADER = [
+export const SHEET_HEADER = [
   '日付',
   '店舗名',
   '大項目',
@@ -17,6 +17,11 @@ const SHEET_HEADER = [
   '費目',
   '購入品目',
   '金額',
+  '収支区分',
+  '費目性質',
+  '登録元',
+  '支払・口座',
+  '参照ID',
 ];
 export const REVIEW_SHEET_NAME = '要確認';
 const REVIEW_SHEET_HEADER = [
@@ -235,17 +240,17 @@ export async function fetchRecentItemsFromAllSheets(
 }
 
 export async function appendTransactions(
-  transactions: Transactions,
+  transactions: LedgerEntries,
   options: AppendTransactionsOptions,
 ): Promise<sheets_v4.Schema$AppendValuesResponse> {
-  const parsedTransactions = TransactionsSchema.parse(transactions);
+  const parsedTransactions = LedgerEntriesSchema.parse(transactions);
   const sheets = options.sheets ?? getSheetsClient();
   const { spreadsheetId, sheetName } = options;
   const values = toSheetValues(parsedTransactions);
 
   const response = await sheets.spreadsheets.values.append({
     spreadsheetId,
-    range: `${sheetName}!A:G`,
+    range: `${sheetName}!A:L`,
     valueInputOption: options.valueInputOption ?? 'USER_ENTERED',
     insertDataOption: 'INSERT_ROWS',
     requestBody: {
@@ -256,8 +261,8 @@ export async function appendTransactions(
   return response.data;
 }
 
-export function toSheetValues(transactions: Transactions): unknown[][] {
-  return TransactionsSchema.parse(transactions).map((transaction) => [
+export function toSheetValues(transactions: LedgerEntries): unknown[][] {
+  return LedgerEntriesSchema.parse(transactions).map((transaction) => [
     transaction.date,
     transaction.storeName,
     transaction.majorCategory,
@@ -265,7 +270,38 @@ export function toSheetValues(transactions: Transactions): unknown[][] {
     transaction.categoryItem,
     transaction.purchasedItem,
     transaction.amount,
+    transaction.flowType ?? '支出',
+    transaction.expenseNature ?? '変動費',
+    transaction.source ?? 'receipt',
+    transaction.paymentAccount ?? '',
+    transaction.refId ?? '',
   ]);
+}
+
+export interface FetchRefIdsOptions extends SheetsOptions {
+  spreadsheetId: string;
+  sheetName: string;
+}
+
+/** Read existing reference IDs from column L of a fiscal year sheet. */
+export async function fetchExistingRefIds(
+  options: FetchRefIdsOptions,
+): Promise<Set<string>> {
+  const sheets = options.sheets ?? getSheetsClient();
+  const response = await sheets.spreadsheets.values.get({
+    spreadsheetId: options.spreadsheetId,
+    range: `${options.sheetName}!L2:L`,
+  });
+
+  const rows = response.data.values ?? [];
+  const refIds = new Set<string>();
+  for (const row of rows) {
+    const value = String(row[0] ?? '').trim();
+    if (value.length > 0) {
+      refIds.add(value);
+    }
+  }
+  return refIds;
 }
 
 export function toReviewRows(
