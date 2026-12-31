@@ -18,6 +18,8 @@ const webEnvSchema = z.object({
         .filter((id) => id.length > 0),
     )
     .pipe(z.array(z.string().regex(/^\d+$/)).min(1)),
+  /** Shared secret for internal read-only API; disabled when unset */
+  INTERNAL_API_TOKEN: z.string().min(1).optional(),
 });
 
 export type WebEnv = z.infer<typeof webEnvSchema>;

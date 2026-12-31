@@ -16,7 +16,9 @@ import {
   verifyLineIdToken,
   visibleUserConfigs,
 } from '../web/auth';
+import type { Dashboard } from '../web/dashboard';
 import { loadWebEnv } from '../web/env';
+import { createWebApi } from '../web/server';
 
 const ME = `U${'a'.repeat(32)}`;
 const OTHER = `U${'b'.repeat(32)}`;
@@ -163,6 +165,177 @@ describe('loadWebEnv', () => {
     });
     expect(env.PORT).toBe(8080);
     expect(env.LINE_LOGIN_CHANNEL_IDS).toEqual(['2013162255', '2013162258']);
+    expect(env.INTERNAL_API_TOKEN).toBeUndefined();
+  });
+
+  test('parses optional INTERNAL_API_TOKEN and rejects empty strings', () => {
+    const base = {
+      USER_CONFIGS_PARAMETER: 'p',
+      USER_CONFIGS_VERSION: 'v4',
+      RUN_HISTORY_BUCKET: 'b',
+      LIFF_ID: '2013162255-Zp0TSiv3',
+      LINE_LOGIN_CHANNEL_IDS: '2013162255',
+    };
+    const withToken = loadWebEnv({
+      ...base,
+      INTERNAL_API_TOKEN: 'secret-token-value',
+    });
+    expect(withToken.INTERNAL_API_TOKEN).toBe('secret-token-value');
+    expect(() => loadWebEnv({ ...base, INTERNAL_API_TOKEN: '' })).toThrow();
+  });
+});
+
+describe('/api/internal/summary', () => {
+  const baseEnv = loadWebEnv({
+    USER_CONFIGS_PARAMETER: 'p',
+    USER_CONFIGS_VERSION: 'v4',
+    RUN_HISTORY_BUCKET: 'history-bucket',
+    LIFF_ID: '2013162255-Zp0TSiv3',
+    LINE_LOGIN_CHANNEL_IDS: '2013162255',
+  });
+
+  const sampleConfigs: UserConfig[] = [
+    {
+      id: 'family',
+      spreadsheetId: 'sheet-family',
+      driveInboxFolderId: 'inbox-family',
+      driveProcessedFolderId: 'proc-family',
+      lineUserIds: [ME],
+    },
+    {
+      id: 'kota',
+      spreadsheetId: 'sheet-kota',
+      driveInboxFolderId: 'inbox-kota',
+      driveProcessedFolderId: 'proc-kota',
+    },
+  ];
+
+  function makeDashboard(userId: string): Dashboard {
+    return {
+      userId,
+      generatedAt: '2026-12-31T13:00:00.000Z',
+      currentMonth: '2026-12',
+      inboxWaiting: 2,
+      lastRunAt: '2026-12-31T01:00:00.000Z',
+      runs: [],
+      reviewCount: 0,
+      reviews: [],
+      months: [],
+      categories: {
+        month: '2026-12',
+        current: [],
+        previousMonth: '2026-11',
+        previous: [],
+      },
+    };
+  }
+
+  test('returns 404 when INTERNAL_API_TOKEN is not set', async () => {
+    const api = createWebApi({
+      env: baseEnv,
+      loadConfigs: async () => sampleConfigs,
+      buildDashboardData: async (user) => makeDashboard(user.id),
+    });
+
+    const response = await api.handleInternalSummary(
+      new Request('https://x/api/internal/summary', {
+        headers: { Authorization: 'Bearer anything' },
+      }),
+    );
+    expect(response.status).toBe(404);
+  });
+
+  test('returns 401 when bearer token is missing or invalid', async () => {
+    const token = 'test-internal-secret-token';
+    const api = createWebApi({
+      env: { ...baseEnv, INTERNAL_API_TOKEN: token },
+      loadConfigs: async () => sampleConfigs,
+      buildDashboardData: async (user) => makeDashboard(user.id),
+    });
+
+    const missing = await api.handleInternalSummary(
+      new Request('https://x/api/internal/summary'),
+    );
+    expect(missing.status).toBe(401);
+
+    const wrongLength = await api.handleInternalSummary(
+      new Request('https://x/api/internal/summary', {
+        headers: { Authorization: 'Bearer short' },
+      }),
+    );
+    expect(wrongLength.status).toBe(401);
+
+    const wrongSameLength = await api.handleInternalSummary(
+      new Request('https://x/api/internal/summary', {
+        headers: { Authorization: 'Bearer test-internal-secret-tokeX' },
+      }),
+    );
+    expect(wrongSameLength.status).toBe(401);
+  });
+
+  test('returns 200 for default and specified user with cache', async () => {
+    const token = 'test-internal-secret-token';
+    const builtFor: string[] = [];
+    let currentTime = 1_000_000;
+    const api = createWebApi({
+      env: { ...baseEnv, INTERNAL_API_TOKEN: token },
+      loadConfigs: async () => sampleConfigs,
+      buildDashboardData: async (user) => {
+        builtFor.push(user.id);
+        return makeDashboard(user.id);
+      },
+      now: () => currentTime,
+    });
+
+    const defaultResponse = await api.handleInternalSummary(
+      new Request('https://x/api/internal/summary', {
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+    );
+    expect(defaultResponse.status).toBe(200);
+    expect(defaultResponse.headers.get('Cache-Control')).toBe('no-store');
+    expect((await defaultResponse.json()) as Dashboard).toEqual(
+      makeDashboard('family'),
+    );
+
+    // Second call within TTL hits dashboardCache.
+    currentTime += 10_000;
+    const cachedResponse = await api.handleInternalSummary(
+      new Request('https://x/api/internal/summary?user=family', {
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+    );
+    expect(cachedResponse.status).toBe(200);
+    expect((await cachedResponse.json()) as Dashboard).toEqual(
+      makeDashboard('family'),
+    );
+
+    const specificResponse = await api.handleInternalSummary(
+      new Request('https://x/api/internal/summary?user=kota', {
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+    );
+    expect(specificResponse.status).toBe(200);
+    expect((await specificResponse.json()) as Dashboard).toEqual(
+      makeDashboard('kota'),
+    );
+    expect(builtFor).toEqual(['family', 'kota']);
+  });
+
+  test('returns 404 when requested user does not exist', async () => {
+    const token = 'test-internal-secret-token';
+    const api = createWebApi({
+      env: { ...baseEnv, INTERNAL_API_TOKEN: token },
+      loadConfigs: async () => sampleConfigs,
+      buildDashboardData: async (user) => makeDashboard(user.id),
+    });
+
+    const response = await api.handleInternalSummary(
+      new Request('https://x/api/internal/summary?user=unknown', {
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+    );
+    expect(response.status).toBe(404);
   });
 });
 
